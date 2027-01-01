@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name_release">小企鹅输入法</string>
-    <string name="app_name_debug">小企鹅输入法 (调试)</string>
+    <string name="app_name_release">小企鹅调教版</string>
+    <string name="app_name_debug">小企鹅调教版 (调试)</string>
     <string name="save">保存</string>
     <string name="input_methods">输入法</string>
     <string name="add_input_method">添加输入法</string>
@@ -321,4 +321,15 @@
     <string name="keyboard_height_percent_base">键盘高度百分比</string>
     <string name="display_metrics">显示指标 (Resources.getDisplayMetrics)</string>
     <string name="real_size">真实尺寸 (Display.getRealSize)</string>
+    <string name="keyboard_layout_mode">主键盘布局</string>
+    <string name="keyboard_layout_qwerty26">26 键标准全键盘</string>
+    <string name="keyboard_layout_dual18">18 键双键布局（全拼推荐）</string>
+    <string name="keyboard_layout_dual14">14 键双键布局（超大按键）</string>
+    <string name="auto_switch_26_on_english">英文/密码输入框自动切回 26 键</string>
+    <string name="dual_key_swipe_exact">双键左右轻划输入精确字母</string>
+    <string name="pinyin_dynamic_hit_target">26 键拼音动态隐形热区（仿 Gboard）</string>
+    <string name="pinyin_dynamic_hit_strength">动态热区纠偏强度</string>
+    <string name="layout_short_26">26键</string>
+    <string name="layout_short_18">18键</string>
+    <string name="layout_short_14">14键</string>
 </resources>

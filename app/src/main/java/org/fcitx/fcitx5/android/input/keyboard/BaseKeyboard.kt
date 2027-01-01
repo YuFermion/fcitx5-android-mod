@@ -54,6 +54,7 @@ abstract class BaseKeyboard(
     private val popupOnKeyPress by prefs.keyboard.popupOnKeyPress
     private val expandKeypressArea by prefs.keyboard.expandKeypressArea
     private val swipeSymbolDirection by prefs.keyboard.swipeSymbolDirection
+    private val dualKeySwipeExact by prefs.keyboard.dualKeySwipeExact
 
     private val spaceSwipeMoveCursor = prefs.keyboard.spaceSwipeMoveCursor
     private val spaceKeys = mutableListOf<KeyView>()
@@ -71,11 +72,12 @@ abstract class BaseKeyboard(
 
     private val selectionSwipeThreshold = dp(10f)
     private val inputSwipeThreshold = dp(36f)
+    private val horizontalSwipeThreshold = dp(26f)
 
     // a rather large threshold effectively disables swipe of the direction
     private val disabledSwipeThreshold = dp(800f)
 
-    private val keyRows: List<ConstraintLayout>
+    protected val keyRows: List<ConstraintLayout>
 
     init {
         isMotionEventSplittingEnabled = true
@@ -198,6 +200,7 @@ abstract class BaseKeyboard(
                     }
                 }
             }
+            val hasHorizontalSwipe = def.behaviors.any { it is KeyDef.Behavior.HorizontalSwipe }
             def.behaviors.forEach {
                 when (it) {
                     is KeyDef.Behavior.Press -> {
@@ -220,7 +223,9 @@ abstract class BaseKeyboard(
                     }
                     is KeyDef.Behavior.Swipe -> {
                         swipeEnabled = true
-                        swipeThresholdX = disabledSwipeThreshold
+                        if (!hasHorizontalSwipe) {
+                            swipeThresholdX = disabledSwipeThreshold
+                        }
                         swipeThresholdY = inputSwipeThreshold
                         val oldOnGestureListener = onGestureListener ?: OnGestureListener.Empty
                         onGestureListener = OnGestureListener { view, event ->
@@ -228,6 +233,29 @@ abstract class BaseKeyboard(
                                 GestureType.Up -> {
                                     if (!event.consumed && swipeSymbolDirection.checkY(event.totalY)) {
                                         onAction(it.action)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                else -> false
+                            } || oldOnGestureListener.onGesture(view, event)
+                        }
+                    }
+                    is KeyDef.Behavior.HorizontalSwipe -> {
+                        swipeEnabled = true
+                        swipeThresholdX = horizontalSwipeThreshold
+                        val oldOnGestureListener = onGestureListener ?: OnGestureListener.Empty
+                        onGestureListener = OnGestureListener { view, event ->
+                            when (event.type) {
+                                GestureType.Up -> {
+                                    if (
+                                        !event.consumed &&
+                                        dualKeySwipeExact &&
+                                        event.totalX != 0 &&
+                                        !swipeSymbolDirection.checkY(event.totalY)
+                                    ) {
+                                        onAction(if (event.totalX < 0) it.leftAction else it.rightAction)
                                         true
                                     } else {
                                         false
@@ -292,6 +320,35 @@ abstract class BaseKeyboard(
                             } || oldOnGestureListener.onGesture(view, event)
                         }
                     }
+                    is KeyDef.Popup.DualPreview -> {
+                        val oldOnGestureListener = onGestureListener ?: OnGestureListener.Empty
+                        onGestureListener = OnGestureListener { view, event ->
+                            view as KeyView
+                            if (popupOnKeyPress) {
+                                when (event.type) {
+                                    GestureType.Down -> onPopupAction(
+                                        PopupAction.PreviewAction(view.id, it.content, view.bounds)
+                                    )
+                                    GestureType.Move -> {
+                                        val text = when {
+                                            swipeSymbolDirection.checkY(event.totalY) -> it.alternative
+                                            dualKeySwipeExact && event.totalX < 0 -> it.left
+                                            dualKeySwipeExact && event.totalX > 0 -> it.right
+                                            else -> it.content
+                                        }
+                                        onPopupAction(
+                                            PopupAction.PreviewUpdateAction(view.id, text)
+                                        )
+                                    }
+                                    GestureType.Up -> {
+                                        onPopupAction(PopupAction.DismissAction(view.id))
+                                    }
+                                }
+                            }
+                            // never consume gesture in preview popup
+                            oldOnGestureListener.onGesture(view, event)
+                        }
+                    }
                     is KeyDef.Popup.AltPreview -> {
                         val oldOnGestureListener = onGestureListener ?: OnGestureListener.Empty
                         onGestureListener = OnGestureListener { view, event ->
@@ -341,13 +398,39 @@ abstract class BaseKeyboard(
         }
     }
 
-    private class TouchTarget(val view: KeyView, val hitRect: Rect)
+    protected class TouchTarget(
+        val view: KeyView,
+        val hitRect: Rect,
+        val offsetX: Float = 0f,
+        val offsetY: Float = 0f
+    )
 
     /**
      * HashMap of [PointerId (Int)][MotionEvent.getPointerId] to [TouchTarget]
      * for custom touch event dispatching
      */
     private val touchTargets = hashMapOf<Int, TouchTarget>()
+
+    protected open fun shouldInterceptTouches(): Boolean = false
+
+    protected fun createTouchTarget(
+        x0: Float,
+        y0: Float,
+        view: KeyView,
+        hitRect: Rect,
+        redirected: Boolean
+    ): TouchTarget {
+        if (!redirected) return TouchTarget(view, hitRect)
+        // Clamp virtual ACTION_DOWN inside target bounds so CustomGestureView.pointInView()
+        // never drops redirected clicks on tiny finger jitter, while preserving relative move deltas.
+        val rawChildX = x0 - hitRect.left
+        val rawChildY = y0 - hitRect.top
+        val maxX = (hitRect.width() - 2).coerceAtLeast(2).toFloat()
+        val maxY = (hitRect.height() - 2).coerceAtLeast(2).toFloat()
+        val clampedX = rawChildX.coerceIn(2f, maxX)
+        val clampedY = rawChildY.coerceIn(2f, maxY)
+        return TouchTarget(view, hitRect, clampedX - rawChildX, clampedY - rawChildY)
+    }
 
     private fun releaseAllTouchTargets() {
         touchTargets.forEach {
@@ -358,7 +441,7 @@ abstract class BaseKeyboard(
         touchTargets.clear()
     }
 
-    private fun findTouchTarget(event: MotionEvent, pointerIndex: Int): TouchTarget? {
+    protected open fun findTouchTarget(event: MotionEvent, pointerIndex: Int): TouchTarget? {
         val x0 = event.getX(pointerIndex).roundToInt()
         val y0 = event.getY(pointerIndex).roundToInt()
         val rowHitRect = Rect()
@@ -383,8 +466,8 @@ abstract class BaseKeyboard(
         pointerIndex: Int,
         target: TouchTarget
     ) {
-        val childX = event.getX(pointerIndex) - target.hitRect.left
-        val childY = event.getY(pointerIndex) - target.hitRect.top
+        val childX = event.getX(pointerIndex) - target.hitRect.left + target.offsetX
+        val childY = event.getY(pointerIndex) - target.hitRect.top + target.offsetY
         val e = MotionEvent.obtain(
             event.downTime, event.eventTime, action,
             childX, childY, event.getPressure(pointerIndex), event.getSize(pointerIndex),
@@ -392,16 +475,17 @@ abstract class BaseKeyboard(
             event.deviceId, event.edgeFlags
         )
         target.view.dispatchTouchEvent(e)
+        e.recycle()
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         // intercept ACTION_DOWN and all following events will go to parent's onTouchEvent
-        return if (vivoKeypressWorkaround && ev.actionMasked == MotionEvent.ACTION_DOWN) true
+        return if ((vivoKeypressWorkaround || shouldInterceptTouches()) && ev.actionMasked == MotionEvent.ACTION_DOWN) true
         else super.onInterceptTouchEvent(ev)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (vivoKeypressWorkaround) {
+        if (vivoKeypressWorkaround || shouldInterceptTouches()) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     releaseAllTouchTargets()
@@ -497,6 +581,18 @@ abstract class BaseKeyboard(
     }
 
     open fun onInputMethodUpdate(ime: InputMethodEntry) {
+        // do nothing by default
+    }
+
+    open fun onPreeditUpdate(preedit: String, cursor: Int) {
+        // do nothing by default
+    }
+
+    open fun onPreeditEmptyUpdate(empty: Boolean) {
+        // do nothing by default
+    }
+
+    open fun onInputContextUpdate(isRestrictedField: Boolean) {
         // do nothing by default
     }
 

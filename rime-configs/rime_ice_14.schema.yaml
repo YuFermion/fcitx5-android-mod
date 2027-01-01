@@ -1,0 +1,126 @@
+# Rime schema
+# encoding: utf-8
+# 雾凇拼音 · 14 键双键布局衍生方案（超大按键）
+#
+# 使用方式：
+# 1. 将本文件放入 /Android/data/org.fcitx.fcitx5.android.mod/files/data/rime/
+# 2. 在 default.custom.yaml 的 schema_list 中添加 `- schema: rime_ice_14`
+# 3. （强烈推荐）下载万象语法模型 wanxiang-lts-zh-hans.gram 放入同一目录，
+#    并取消下方 grammar 段的注释。14 键全拼配合语法模型后整句准确率显著提升。
+# 4. 在小企鹅调教版 -> 中州韵 -> 重新部署，然后切换到「雾凇拼音·14键」并开启 14 键布局。
+
+__include: rime_ice.schema.yaml:/
+
+schema:
+  schema_id: rime_ice_14
+  name: 雾凇拼音·14键
+  version: "1.0.0"
+  description: |
+    基于雾凇拼音全拼词库的 14 键双键布局方案（单键宽度为 26 键的两倍）。
+    合并键：QW(q) ER(e) TY(t) UI(u) OP(o) AS(a) DF(d) GH(g) JK(j) ZX(z) CV(c) BN(b)
+    独立键：L M
+    支持：轻点盲打模糊匹配 + 右划精确输入第二个字母（任意位置混输）。
+  dependencies:
+    - radical_pinyin
+
+engine:
+  processors:
+    - lua_processor@*select_character
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - affix_segmentor@radical_lookup
+    - punct_segmentor
+    - fallback_segmentor
+  translators:
+    - punct_translator
+    - script_translator
+    - lua_translator@*date_translator
+    - lua_translator@*lunar
+    - table_translator@custom_phrase
+    - table_translator@radical_lookup
+    - lua_translator@*unicode
+    - lua_translator@*number_translator
+    - lua_translator@*calc_translator
+    - lua_translator@*force_gc
+  filters:
+    - reverse_lookup_filter@radical_reverse_lookup
+    - lua_filter@*v_filter
+    - lua_filter@*pin_cand_filter
+    - lua_filter@*long_word_filter
+    - simplifier@emoji
+    - simplifier@traditionalize
+    - lua_filter@*search@radical_pinyin
+    - uniquifier
+
+# 独立 prism 避免污染标准 26 键雾凇拼音
+translator:
+  dictionary: rime_ice
+  prism: rime_ice_14
+  enable_word_completion: true
+  spelling_hints: 8
+  always_show_comments: true
+  initial_quality: 1.2
+  comment_format:
+    - xform/^/［/
+    - xform/$/］/
+  preedit_format:
+    - xform/([jqxy])v/$1u/
+    - xform/([nl])v/$1v/
+    - xform/([nl])ue/$1ve/
+
+# ====== 可选：挂载万象八元语法模型（14 键全拼强烈建议开启！） ======
+# 下载 wanxiang-lts-zh-hans.gram 放到 data/rime/ 目录后，取消下面 8 行注释并重新部署即可：
+# grammar:
+#   language: wanxiang-lts-zh-hans
+#   collocation_max_length: 5
+#   collocation_min_length: 2
+#   collocation_penalty: -12
+#   non_collocation_penalty: -12
+#   weak_collocation_penalty: -24
+#   rear_penalty: -18
+
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA
+  initials: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA
+  delimiter: " '"
+  algebra:
+    # 基础清理
+    - erase/^hm$/
+    - erase/^m$/
+    - erase/^n$/
+    - erase/^ng$/
+    # 14 键全拼默认关闭单字母超级简拼，大幅降低候选噪音并加快解码速度；
+    # 若习惯打简拼可自行取消下面两行注释：
+    # - abbrev/^([a-z]).+$/$1/
+    # - abbrev/^([zcs]h).+$/$1/
+    # v / u 容错
+    - derive/^([nl])ve$/$1ue/
+    - derive/^([jqxy])u/$1v/
+    - derive/^([nl])ue$/$1ve/
+    - derive/^([jqxy])v/$1u/
+    # 14 键合并映射（与万象/讯飞 14 键一致：qqeettuuooaaddggjjlzzccbbm）
+    # 逐组 derive 保留原精确字母，支持右划精确锁字 + 任意组合混输
+    - derive/w/q/
+    - derive/r/e/
+    - derive/y/t/
+    - derive/i/u/
+    - derive/p/o/
+    - derive/s/a/
+    - derive/f/d/
+    - derive/h/g/
+    - derive/k/j/
+    - derive/x/z/
+    - derive/v/c/
+    - derive/^n/b/
+    - derive/n$/b/
+    - derive/n/b/

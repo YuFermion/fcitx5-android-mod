@@ -42,6 +42,7 @@ class SymbolKey(
 class AlphabetKey(
     val character: String,
     val punctuation: String,
+    percentWidth: Float = 0.1f,
     variant: Variant = Variant.Normal,
     popup: Array<Popup>? = null
 ) : KeyDef(
@@ -49,6 +50,7 @@ class AlphabetKey(
         displayText = character,
         altText = punctuation,
         textSize = 23f,
+        percentWidth = percentWidth,
         variant = variant
     ),
     setOf(
@@ -58,6 +60,58 @@ class AlphabetKey(
     popup ?: arrayOf(
         Popup.AltPreview(character, punctuation),
         Popup.Keyboard.Preset(character)
+    )
+)
+
+class DualAlphabetKey(
+    val leftChar: String,
+    val rightChar: String,
+    val punctuation: String,
+    percentWidth: Float,
+    val representative: String = leftChar,
+    variant: Variant = Variant.Normal,
+    popup: Array<Popup>? = null
+) : KeyDef(
+    Appearance.AltText(
+        displayText = "$leftChar $rightChar",
+        altText = punctuation,
+        textSize = 20f,
+        percentWidth = percentWidth,
+        variant = variant
+    ),
+    setOf(
+        Behavior.Press(KeyAction.FcitxKeyAction(representative)),
+        Behavior.Swipe(KeyAction.FcitxKeyAction(punctuation)),
+        Behavior.HorizontalSwipe(
+            leftAction = KeyAction.FcitxKeyAction(leftChar),
+            rightAction = KeyAction.FcitxKeyAction(rightChar)
+        )
+    ),
+    popup ?: arrayOf(
+        Popup.DualPreview("$leftChar$rightChar", leftChar, rightChar, punctuation),
+        Popup.Keyboard.Explicit(arrayOf(leftChar.lowercase(), rightChar.lowercase(), punctuation))
+    )
+)
+
+fun layoutModeSwitchMenuPopup(): Array<KeyDef.Popup> = arrayOf(
+    KeyDef.Popup.Menu(
+        arrayOf(
+            KeyDef.Popup.Menu.Item(
+                "26键",
+                R.drawable.ic_baseline_keyboard_24,
+                KeyAction.SetLayoutModeAction(KeyboardLayoutMode.Qwerty26)
+            ),
+            KeyDef.Popup.Menu.Item(
+                "18键",
+                R.drawable.ic_baseline_keyboard_24,
+                KeyAction.SetLayoutModeAction(KeyboardLayoutMode.Dual18)
+            ),
+            KeyDef.Popup.Menu.Item(
+                "14键",
+                R.drawable.ic_baseline_keyboard_24,
+                KeyAction.SetLayoutModeAction(KeyboardLayoutMode.Dual14)
+            )
+        )
     )
 )
 
@@ -93,11 +147,11 @@ class AlphabetDigitKey(
     )
 }
 
-class CapsKey : KeyDef(
+class CapsKey(percentWidth: Float = 0.15f) : KeyDef(
     Appearance.Image(
         src = R.drawable.ic_capslock_none,
         viewId = R.id.button_caps,
-        percentWidth = 0.15f,
+        percentWidth = percentWidth,
         variant = Variant.Alternative
     ),
     setOf(
@@ -111,7 +165,8 @@ class LayoutSwitchKey(
     displayText: String,
     val to: String = "",
     percentWidth: Float = 0.15f,
-    variant: Variant = Variant.Alternative
+    variant: Variant = Variant.Alternative,
+    popup: Array<Popup>? = null
 ) : KeyDef(
     Appearance.Text(
         displayText,
@@ -122,7 +177,8 @@ class LayoutSwitchKey(
     ),
     setOf(
         Behavior.Press(KeyAction.LayoutSwitchAction(to))
-    )
+    ),
+    popup
 )
 
 class BackspaceKey(

@@ -1,0 +1,6 @@
+# 将以下内容合并到 data/rime/default.custom.yaml 中，然后重新部署 Rime
+patch:
+  schema_list:
+    - schema: rime_ice      # 雾凇拼音（配合 26 键 + 拼音动态隐形热区）
+    - schema: rime_ice_18   # 雾凇拼音·18键（全拼推荐）
+    - schema: rime_ice_14   # 雾凇拼音·14键（超大按键）

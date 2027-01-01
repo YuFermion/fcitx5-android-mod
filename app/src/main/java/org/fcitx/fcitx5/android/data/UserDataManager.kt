@@ -100,9 +100,21 @@ object UserDataManager {
                 if (!metadataFile.exists())
                     errorRuntime(R.string.exception_user_data_metadata)
                 val metadata = json.decodeFromString<Metadata>(metadataFile.readText())
-                if (metadata.packageName != BuildConfig.APPLICATION_ID)
+                val allowedPackages = setOf(
+                    BuildConfig.APPLICATION_ID,
+                    "org.fcitx.fcitx5.android"
+                )
+                if (metadata.packageName !in allowedPackages)
                     errorRuntime(R.string.exception_user_data_package_name_mismatch)
-                copyDir(File(importRoot, "shared_prefs"), sharedPrefsDir)
+                val importedPrefsDir = File(importRoot, "shared_prefs")
+                if (metadata.packageName != BuildConfig.APPLICATION_ID && importedPrefsDir.isDirectory) {
+                    val oldDefault = File(importedPrefsDir, "${metadata.packageName}_preferences.xml")
+                    val newDefault = File(importedPrefsDir, "${BuildConfig.APPLICATION_ID}_preferences.xml")
+                    if (oldDefault.exists() && !newDefault.exists()) {
+                        oldDefault.renameTo(newDefault)
+                    }
+                }
+                copyDir(importedPrefsDir, sharedPrefsDir)
                 copyDir(File(importRoot, "databases"), dataBasesDir)
                 copyDir(File(importRoot, "external"), externalDir)
                 // keep importing recently_used for backwords compatibility
