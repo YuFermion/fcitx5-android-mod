@@ -35,6 +35,7 @@ object DataManager {
     )
 
     const val PLUGIN_INTENT = "${BuildConfig.APPLICATION_ID}.plugin.MANIFEST"
+    private const val UPSTREAM_PLUGIN_INTENT = "org.fcitx.fcitx5.android.plugin.MANIFEST"
 
     private val lock = ReentrantLock()
 
@@ -84,21 +85,30 @@ object DataManager {
     fun addOnNextSyncedCallback(block: () -> Unit) =
         callbacks.add(block)
 
+    private fun queryPluginPackages(pm: PackageManager, action: String): List<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                Intent(action),
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+            )
+        } else {
+            pm.queryIntentActivities(Intent(action), PackageManager.MATCH_ALL)
+        }.map {
+            it.activityInfo.packageName
+        }
+    }
+
     fun detectPlugins(): PluginSet {
         val toLoad = mutableSetOf<PluginDescriptor>()
         val preloadFailed = mutableMapOf<String, PluginLoadFailed>()
 
         val pm = appContext.packageManager
 
-        val pluginPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(
-                Intent(PLUGIN_INTENT),
-                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
-            )
-        } else {
-            pm.queryIntentActivities(Intent(PLUGIN_INTENT), PackageManager.MATCH_ALL)
-        }.map {
-            it.activityInfo.packageName
+        val pluginPackages = linkedSetOf<String>().apply {
+            addAll(queryPluginPackages(pm, PLUGIN_INTENT))
+            if (PLUGIN_INTENT != UPSTREAM_PLUGIN_INTENT) {
+                addAll(queryPluginPackages(pm, UPSTREAM_PLUGIN_INTENT))
+            }
         }
 
         Timber.d("Detected plugin packages: ${pluginPackages.joinToString()}")

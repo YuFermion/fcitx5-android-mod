@@ -107,6 +107,11 @@ open class KeyDef(
             val action: KeyAction
         ) : Behavior()
 
+        class HorizontalSwipe(
+            val leftAction: KeyAction,
+            val rightAction: KeyAction
+        ) : Behavior()
+
         class DoubleTap(
             val action: KeyAction
         ) : Behavior()
@@ -116,6 +121,13 @@ open class KeyDef(
         open class Preview(val content: String) : Popup()
 
         class AltPreview(content: String, val alternative: String) : Preview(content)
+
+        class DualPreview(
+            content: String,
+            val left: String,
+            val right: String,
+            val alternative: String
+        ) : Preview(content)
 
         sealed class Keyboard : Popup() {
             data class Preset(val label: String, val transformPunctuation: Boolean = true) :

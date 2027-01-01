@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name_release">Fcitx5</string>
-    <string name="app_name_debug">Fcitx5 (Debug)</string>
+    <string name="app_name_release">Fcitx5 Mod</string>
+    <string name="app_name_debug">Fcitx5 Mod (Debug)</string>
     <string name="save">Save</string>
     <string name="input_methods">Input Methods</string>
     <string name="add_input_method">Add Input Method</string>
@@ -321,4 +321,15 @@
     <string name="keyboard_height_percent_base">Keyboard height percent base</string>
     <string name="display_metrics">Display metrics (Resources.getDisplayMetrics)</string>
     <string name="real_size">Real size (Display.getRealSize)</string>
+    <string name="keyboard_layout_mode">Primary keyboard layout</string>
+    <string name="keyboard_layout_qwerty26">26-Key QWERTY</string>
+    <string name="keyboard_layout_dual18">18-Key Dual (Recommended for Full Pinyin)</string>
+    <string name="keyboard_layout_dual14">14-Key Dual (Large Keys)</string>
+    <string name="auto_switch_26_on_english">Auto switch to 26-Key for English / Password</string>
+    <string name="dual_key_swipe_exact">Swipe left/right on dual keys for exact letter</string>
+    <string name="pinyin_dynamic_hit_target">Pinyin dynamic invisible hit-target (26-Key)</string>
+    <string name="pinyin_dynamic_hit_strength">Dynamic hit-target strength</string>
+    <string name="layout_short_26">26-Key</string>
+    <string name="layout_short_18">18-Key</string>
+    <string name="layout_short_14">14-Key</string>
 </resources>

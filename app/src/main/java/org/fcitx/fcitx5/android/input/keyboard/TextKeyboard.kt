@@ -6,16 +6,22 @@ package org.fcitx.fcitx5.android.input.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Rect
+import android.view.MotionEvent
 import android.view.View
 import androidx.annotation.Keep
 import androidx.core.view.allViews
+import androidx.core.view.children
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.KeyState
 import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.keyboard.hit.DynamicHitTargetResolver
+import org.fcitx.fcitx5.android.input.keyboard.hit.PinyinTouchSession
 import org.fcitx.fcitx5.android.input.popup.PopupAction
 import splitties.views.imageResource
 
@@ -29,6 +35,41 @@ class TextKeyboard(
 
     companion object {
         const val Name = "Text"
+
+        internal fun isFullPinyinInputMethod(ime: InputMethodEntry): Boolean {
+            val icon = ime.icon
+            val subIcon = ime.subMode.icon
+            val subLabel = ime.subMode.label
+            // Explicitly exclude Latin/English direct modes and non-full-pinyin Chinese schemas
+            if (
+                icon == "fcitx_rime_latin" ||
+                icon == "fcitx_rime_disable" ||
+                subIcon == "fcitx_rime_latin" ||
+                subIcon == "fcitx_mozc_direct" ||
+                subLabel == "A" ||
+                subLabel == "Ａ" ||
+                subLabel.equals("En", ignoreCase = true)
+            ) {
+                return false
+            }
+            if (
+                icon == "fcitx-shuangpin" ||
+                icon == "fcitx-wubi" ||
+                icon == "fcitx-wbpy" ||
+                icon == "fcitx-cangjie" ||
+                icon == "fcitx-chewing" ||
+                icon == "fcitx-ziranma" ||
+                icon == "fcitx-zhengma" ||
+                icon == "fcitx-dianbaoma"
+            ) {
+                return false
+            }
+            return ime.uniqueName == "rime" ||
+                ime.uniqueName == "pinyin" ||
+                icon == "fcitx-rime" ||
+                icon == "fcitx-pinyin" ||
+                ime.languageCode.startsWith("zh")
+        }
 
         val Layout: List<List<KeyDef>> = listOf(
             listOf(
@@ -66,7 +107,11 @@ class TextKeyboard(
                 BackspaceKey()
             ),
             listOf(
-                LayoutSwitchKey("?123", ""),
+                LayoutSwitchKey(
+                    "?123",
+                    "",
+                    popup = layoutModeSwitchMenuPopup()
+                ),
                 CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
                 LanguageKey(),
                 SpaceKey(),
@@ -91,6 +136,25 @@ class TextKeyboard(
     }
 
     private val keepLettersUppercase by AppPrefs.getInstance().keyboard.keepLettersUppercase
+    private val dynamicHitEnabled by AppPrefs.getInstance().keyboard.pinyinDynamicHitTarget
+    private val dynamicHitStrength by AppPrefs.getInstance().keyboard.pinyinDynamicHitStrength
+
+    private val touchSession = PinyinTouchSession()
+    private val pendingRedirectedChars = mutableSetOf<Char>()
+    private var isChinesePinyinContext = true
+    private var isRestrictedField = false
+
+    private var keyGeometryDirty = true
+    private val cachedKeyViews = mutableListOf<KeyView>()
+    private val cachedKeyRects = mutableListOf<Rect>()
+    private val cachedGeometries = mutableListOf<DynamicHitTargetResolver.KeyGeometry>()
+
+    private val shouldUseDynamicHit: Boolean
+        get() = dynamicHitEnabled &&
+            dynamicHitStrength > 0 &&
+            isChinesePinyinContext &&
+            !isRestrictedField &&
+            capsState == CapsState.None
 
     init {
         updateLangSwitchKey(showLangSwitchKey.getValue())
@@ -113,6 +177,78 @@ class TextKeyboard(
     private var punctuationMapping: Map<String, String> = mapOf()
     private fun transformPunctuation(p: String) = punctuationMapping.getOrDefault(p, p)
 
+    override fun shouldInterceptTouches(): Boolean = dynamicHitEnabled && dynamicHitStrength > 0
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        keyGeometryDirty = true
+    }
+
+    private fun ensureKeyGeometries() {
+        if (!keyGeometryDirty) return
+        cachedKeyViews.clear()
+        cachedKeyRects.clear()
+        cachedGeometries.clear()
+        val rowHitRect = Rect()
+        var idx = 0
+        for (row in keyRows) {
+            row.getHitRect(rowHitRect)
+            for (child in row.children) {
+                val kv = child as? KeyView ?: continue
+                if (kv.visibility != View.VISIBLE) continue
+                val keyRect = Rect()
+                kv.getHitRect(keyRect)
+                keyRect.offset(rowHitRect.left, rowHitRect.top)
+                val letter = (kv.def as? KeyDef.Appearance.AltText)?.displayText
+                    ?.takeIf { it.length == 1 && it[0].isLetter() }
+                    ?.get(0)?.lowercaseChar()
+                cachedKeyViews.add(kv)
+                cachedKeyRects.add(keyRect)
+                cachedGeometries.add(
+                    DynamicHitTargetResolver.KeyGeometry(
+                        index = idx,
+                        char = letter,
+                        left = keyRect.left.toFloat(),
+                        top = keyRect.top.toFloat(),
+                        right = keyRect.right.toFloat(),
+                        bottom = keyRect.bottom.toFloat()
+                    )
+                )
+                idx++
+            }
+        }
+        keyGeometryDirty = false
+    }
+
+    override fun findTouchTarget(event: MotionEvent, pointerIndex: Int): TouchTarget? {
+        if (!shouldUseDynamicHit) {
+            return super.findTouchTarget(event, pointerIndex)
+        }
+        val prediction = touchSession.predict()
+            ?: return super.findTouchTarget(event, pointerIndex)
+        ensureKeyGeometries()
+        if (cachedGeometries.isEmpty()) {
+            return super.findTouchTarget(event, pointerIndex)
+        }
+        val x0 = event.getX(pointerIndex)
+        val y0 = event.getY(pointerIndex)
+        val resolution = DynamicHitTargetResolver.resolve(
+            x = x0,
+            y = y0,
+            keys = cachedGeometries,
+            prediction = prediction,
+            strength = dynamicHitStrength,
+            suppressedTargetChar = touchSession.currentSuppressedTarget()
+        ) ?: return super.findTouchTarget(event, pointerIndex)
+
+        val selectedView = cachedKeyViews[resolution.selectedIndex]
+        val selectedRect = cachedKeyRects[resolution.selectedIndex]
+        if (resolution.redirected) {
+            cachedGeometries[resolution.selectedIndex].char?.let { pendingRedirectedChars.add(it) }
+        }
+        return createTouchTarget(x0, y0, selectedView, selectedRect, resolution.redirected)
+    }
+
     override fun onAction(action: KeyAction, source: KeyActionListener.Source) {
         var transformed = action
         when (action) {
@@ -121,12 +257,23 @@ class TextKeyboard(
                     when (capsState) {
                         CapsState.None -> {
                             transformed = action.copy(act = action.act.lowercase())
+                            val actStr = transformed.act
+                            if (actStr.length == 1 && actStr[0] in 'a'..'z') {
+                                val ch = actStr[0]
+                                val wasRedirected = pendingRedirectedChars.remove(ch)
+                                touchSession.onLetterCommitted(ch, wasRedirected)
+                            } else if (actStr.length == 1 && actStr[0] == '\'') {
+                                touchSession.onBoundaryChar('\'')
+                            } else {
+                                touchSession.reset()
+                            }
                         }
                         CapsState.Once -> {
                             transformed = action.copy(
                                 act = action.act.uppercase(),
                                 states = KeyStates(KeyState.Virtual, KeyState.Shift)
                             )
+                            touchSession.reset()
                             switchCapsState()
                         }
                         CapsState.Lock -> {
@@ -134,16 +281,31 @@ class TextKeyboard(
                                 act = action.act.uppercase(),
                                 states = KeyStates(KeyState.Virtual, KeyState.CapsLock)
                             )
+                            touchSession.reset()
                         }
                     }
                 }
                 KeyActionListener.Source.Popup -> {
+                    touchSession.reset()
                     if (capsState == CapsState.Once) {
                         switchCapsState()
                     }
                 }
             }
+            is KeyAction.SymAction -> {
+                if (action.sym.sym == FcitxKeyMapping.FcitxKey_BackSpace) {
+                    touchSession.onBackspace()
+                } else {
+                    touchSession.reset()
+                }
+            }
             is KeyAction.CapsAction -> switchCapsState(action.lock)
+            is KeyAction.CommitAction,
+            is KeyAction.DeleteSelectionAction,
+            is KeyAction.QuickPhraseAction,
+            is KeyAction.UnicodeAction -> {
+                touchSession.reset()
+            }
             else -> {}
         }
         super.onAction(transformed, source)
@@ -151,8 +313,16 @@ class TextKeyboard(
 
     override fun onAttach() {
         capsState = CapsState.None
+        pendingRedirectedChars.clear()
+        touchSession.reset()
         updateCapsButtonIcon()
         updateAlphabetKeys()
+    }
+
+    override fun onDetach() {
+        pendingRedirectedChars.clear()
+        touchSession.reset()
+        super.onDetach()
     }
 
     override fun onReturnDrawableUpdate(returnDrawable: Int) {
@@ -165,12 +335,31 @@ class TextKeyboard(
     }
 
     override fun onInputMethodUpdate(ime: InputMethodEntry) {
+        isChinesePinyinContext = isFullPinyinInputMethod(ime)
+        pendingRedirectedChars.clear()
+        touchSession.reset()
         space.mainText.text = buildString {
             append(ime.displayName)
             ime.subMode.run { label.ifEmpty { name.ifEmpty { null } } }?.let { append(" ($it)") }
         }
         if (capsState != CapsState.None) {
             switchCapsState()
+        }
+    }
+
+    override fun onPreeditUpdate(preedit: String, cursor: Int) {
+        touchSession.onEnginePreeditUpdate(preedit, cursor)
+    }
+
+    override fun onPreeditEmptyUpdate(empty: Boolean) {
+        touchSession.onEnginePreeditEmpty(empty)
+    }
+
+    override fun onInputContextUpdate(isRestrictedField: Boolean) {
+        this.isRestrictedField = isRestrictedField
+        if (isRestrictedField) {
+            pendingRedirectedChars.clear()
+            touchSession.reset()
         }
     }
 
@@ -231,6 +420,7 @@ class TextKeyboard(
 
     private fun updateLangSwitchKey(visible: Boolean) {
         lang.visibility = if (visible) View.VISIBLE else View.GONE
+        keyGeometryDirty = true
     }
 
     private fun updateAlphabetKeys() {

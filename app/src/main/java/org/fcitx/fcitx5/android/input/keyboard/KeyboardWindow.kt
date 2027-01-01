@@ -9,12 +9,17 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
+import androidx.annotation.Keep
 import androidx.core.content.ContextCompat
 import androidx.transition.Slide
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
+import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.core.FormattedText
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
@@ -45,7 +50,25 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private val bar: KawaiiBarComponent by manager.must()
     private val returnKeyDrawable: ReturnKeyDrawableComponent by manager.must()
 
-    companion object : EssentialWindow.Key
+    companion object : EssentialWindow.Key {
+        private fun isTextKeyboardName(name: String): Boolean =
+            name == TextKeyboard.Name ||
+                name == DualKeyKeyboard.Name18 ||
+                name == DualKeyKeyboard.Name14
+
+        internal fun isRestrictedTextField(info: EditorInfo, capFlags: CapabilityFlags): Boolean {
+            if (capFlags.has(CapabilityFlag.Password)) return true
+            val inputClass = info.inputType and InputType.TYPE_MASK_CLASS
+            if (inputClass != InputType.TYPE_CLASS_TEXT) return false
+            val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+            return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                variation == InputType.TYPE_TEXT_VARIATION_URI
+        }
+    }
 
     override val key: EssentialWindow.Key
         get() = KeyboardWindow
@@ -68,19 +91,62 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private val keyboards: HashMap<String, BaseKeyboard> by lazy {
         hashMapOf(
             TextKeyboard.Name to TextKeyboard(context, theme),
+            DualKeyKeyboard.Name18 to DualKeyKeyboard(context, theme, KeyboardLayoutMode.Dual18),
+            DualKeyKeyboard.Name14 to DualKeyKeyboard(context, theme, KeyboardLayoutMode.Dual14),
             NumberKeyboard.Name to NumberKeyboard(context, theme)
         )
     }
     private var currentKeyboardName = ""
     private var lastSymbolType: String by AppPrefs.getInstance().internal.lastSymbolLayout
 
+    private val layoutModePref = AppPrefs.getInstance().keyboard.keyboardLayoutMode
+    private val autoSwitch26Pref = AppPrefs.getInstance().keyboard.autoSwitch26OnEnglish
+
+    private var isChinesePinyinIme = true
+    private var isRestrictedField = false
+    private var lastInputPanelPreedit = ""
+    private var lastClientPreedit = ""
+
+    @Keep
+    private val layoutModeChangeListener = ManagedPreference.OnChangeListener<KeyboardLayoutMode> { _, _ ->
+        if (::keyboardView.isInitialized && isTextKeyboardName(currentKeyboardName)) {
+            switchLayout(resolvePrimaryKeyboardName(), remember = false)
+        }
+    }
+
+    @Keep
+    private val autoSwitch26ChangeListener = ManagedPreference.OnChangeListener<Boolean> { _, _ ->
+        if (::keyboardView.isInitialized && isTextKeyboardName(currentKeyboardName)) {
+            switchLayout(resolvePrimaryKeyboardName(), remember = false)
+        }
+    }
+
     private val currentKeyboard: BaseKeyboard? get() = keyboards[currentKeyboardName]
 
+    private fun resolvePrimaryKeyboardName(): String {
+        val preferred = layoutModePref.getValue()
+        if (preferred == KeyboardLayoutMode.Qwerty26) {
+            return TextKeyboard.Name
+        }
+        if (autoSwitch26Pref.getValue() && (isRestrictedField || !isChinesePinyinIme)) {
+            return TextKeyboard.Name
+        }
+        return preferred.keyboardName
+    }
+
     private val keyActionListener = KeyActionListener { it, source ->
-        if (it is KeyAction.LayoutSwitchAction) {
-            switchLayout(it.act)
-        } else {
-            commonKeyActionListener.listener.onKeyAction(it, source)
+        when (it) {
+            is KeyAction.LayoutSwitchAction -> {
+                val target = if (it.act == TextKeyboard.Name) resolvePrimaryKeyboardName() else it.act
+                switchLayout(target)
+            }
+            is KeyAction.SetLayoutModeAction -> {
+                layoutModePref.setValue(it.mode)
+                switchLayout(resolvePrimaryKeyboardName(), remember = false)
+            }
+            else -> {
+                commonKeyActionListener.listener.onKeyAction(it, source)
+            }
         }
     }
 
@@ -91,7 +157,12 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     // This will be called EXACTLY ONCE
     override fun onCreateView(): View {
         keyboardView = context.frameLayout(R.id.keyboard_view)
-        attachLayout(TextKeyboard.Name)
+        layoutModePref.registerOnChangeListener(layoutModeChangeListener)
+        autoSwitch26Pref.registerOnChangeListener(autoSwitch26ChangeListener)
+        isChinesePinyinIme = TextKeyboard.isFullPinyinInputMethod(
+            fcitx.runImmediately { inputMethodEntryCached }
+        )
+        attachLayout(resolvePrimaryKeyboardName())
         return keyboardView
     }
 
@@ -111,6 +182,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             it.popupActionListener = popupActionListener
             keyboardView.apply { add(it, lParams(matchParent, matchParent)) }
             it.onAttach()
+            it.onInputContextUpdate(isRestrictedField)
             it.onReturnDrawableUpdate(returnKeyDrawable.resourceId)
             it.onInputMethodUpdate(fcitx.runImmediately { inputMethodEntryCached })
         }
@@ -120,7 +192,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         val target = to.ifEmpty { lastSymbolType }
         ContextCompat.getMainExecutor(service).execute {
             if (keyboards.containsKey(target)) {
-                if (remember && target != TextKeyboard.Name) {
+                if (remember && !isTextKeyboardName(target)) {
                     lastSymbolType = target
                 }
                 if (target == currentKeyboardName) return@execute
@@ -139,16 +211,55 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
+        isRestrictedField = isRestrictedTextField(info, capFlags)
+        lastInputPanelPreedit = ""
+        lastClientPreedit = ""
         val targetLayout = when (info.inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER -> NumberKeyboard.Name
             InputType.TYPE_CLASS_PHONE -> NumberKeyboard.Name
-            else -> TextKeyboard.Name
+            else -> resolvePrimaryKeyboardName()
         }
+        currentKeyboard?.onInputContextUpdate(isRestrictedField)
         switchLayout(targetLayout, remember = false)
     }
 
     override fun onImeUpdate(ime: InputMethodEntry) {
+        isChinesePinyinIme = TextKeyboard.isFullPinyinInputMethod(ime)
+        if (::keyboardView.isInitialized && isTextKeyboardName(currentKeyboardName)) {
+            val desired = resolvePrimaryKeyboardName()
+            if (desired != currentKeyboardName) {
+                switchLayout(desired, remember = false)
+            }
+        }
         currentKeyboard?.onInputMethodUpdate(ime)
+    }
+
+    override fun onInputPanelUpdate(data: FcitxEvent.InputPanelEvent.Data) {
+        val panelPreedit = data.preedit.toString()
+        lastInputPanelPreedit = panelPreedit
+        if (panelPreedit.isNotEmpty()) {
+            currentKeyboard?.onPreeditUpdate(panelPreedit, data.preedit.cursor)
+        } else if (lastClientPreedit.isEmpty()) {
+            currentKeyboard?.onPreeditUpdate("", 0)
+        }
+    }
+
+    override fun onClientPreeditUpdate(data: FormattedText) {
+        val clientText = data.toString()
+        lastClientPreedit = clientText
+        if (lastInputPanelPreedit.isEmpty()) {
+            if (clientText.isEmpty() || clientText.any { it in 'a'..'z' || it in 'A'..'Z' }) {
+                currentKeyboard?.onPreeditUpdate(clientText, data.cursor)
+            }
+        }
+    }
+
+    override fun onPreeditEmptyStateUpdate(empty: Boolean) {
+        if (empty) {
+            lastInputPanelPreedit = ""
+            lastClientPreedit = ""
+        }
+        currentKeyboard?.onPreeditEmptyUpdate(empty)
     }
 
     override fun onPunctuationUpdate(mapping: Map<String, String>) {
@@ -164,6 +275,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             it.keyActionListener = keyActionListener
             it.popupActionListener = popupActionListener
             it.onAttach()
+            it.onInputContextUpdate(isRestrictedField)
         }
         notifyBarLayoutChanged()
     }

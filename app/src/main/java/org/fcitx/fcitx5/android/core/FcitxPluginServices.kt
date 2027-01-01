@@ -20,6 +20,7 @@ import timber.log.Timber
 object FcitxPluginServices {
 
     const val PLUGIN_SERVICE_ACTION = "${BuildConfig.APPLICATION_ID}.plugin.SERVICE"
+    private const val UPSTREAM_PLUGIN_SERVICE_ACTION = "org.fcitx.fcitx5.android.plugin.SERVICE"
 
     class PluginServiceConnection(
         private val pluginId: String,
@@ -61,11 +62,18 @@ object FcitxPluginServices {
             disconnectPlugin(descriptor.name)
         }
         try {
-            val result = appContext.bindService(
+            var result = appContext.bindService(
                 Intent(PLUGIN_SERVICE_ACTION).apply { setPackage(descriptor.packageName) },
                 connection,
                 Context.BIND_AUTO_CREATE
             )
+            if (!result && PLUGIN_SERVICE_ACTION != UPSTREAM_PLUGIN_SERVICE_ACTION) {
+                result = appContext.bindService(
+                    Intent(UPSTREAM_PLUGIN_SERVICE_ACTION).apply { setPackage(descriptor.packageName) },
+                    connection,
+                    Context.BIND_AUTO_CREATE
+                )
+            }
             if (!result) throw Exception("Couldn't find service or not enough permission")
             connections[descriptor.name] = connection
             Timber.d("Bind to plugin: ${descriptor.name}")

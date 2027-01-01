@@ -17,6 +17,7 @@ import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesMode
 import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesOrientation
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMode
 import org.fcitx.fcitx5.android.input.keyboard.LangSwitchBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SwipeSymbolDirection
@@ -154,6 +155,35 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             R.string.preferred_voice_input, "preferred_voice_input", ""
         ) { showVoiceInputButton.getValue() }
 
+        val keyboardLayoutMode = enumList(
+            R.string.keyboard_layout_mode,
+            "keyboard_layout_mode",
+            KeyboardLayoutMode.Qwerty26
+        )
+        val autoSwitch26OnEnglish = switch(
+            R.string.auto_switch_26_on_english,
+            "auto_switch_26_on_english",
+            true
+        ) { keyboardLayoutMode.getValue() != KeyboardLayoutMode.Qwerty26 }
+        val dualKeySwipeExact = switch(
+            R.string.dual_key_swipe_exact,
+            "dual_key_swipe_exact",
+            true
+        ) { keyboardLayoutMode.getValue() != KeyboardLayoutMode.Qwerty26 }
+        val pinyinDynamicHitTarget = switch(
+            R.string.pinyin_dynamic_hit_target,
+            "pinyin_dynamic_hit_target",
+            true
+        )
+        val pinyinDynamicHitStrength = int(
+            R.string.pinyin_dynamic_hit_strength,
+            "pinyin_dynamic_hit_strength",
+            60,
+            10,
+            100,
+            "%",
+            5
+        ) { pinyinDynamicHitTarget.getValue() }
         val expandKeypressArea =
             switch(R.string.expand_keypress_area, "expand_keypress_area", false)
         val swipeSymbolDirection = enumList(
